@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <stdexcept>
 
 namespace grand::detail {
 namespace {
@@ -368,6 +369,53 @@ double Board::airEnergy() const noexcept {
 }
 int Board::modeCount() const noexcept { return model::count; }
 
+void Board::saveSnapshot(Snapshot& out) const {
+    out.velocity = velocity;
+    out.impulse = impulse;
+    out.support = support;
+    out.cushion = cushion;
+    out.rail = rail;
+    out.low = low;
+    out.next = next;
+    out.travel = travel;
+    out.reflectionXY.resize(reflections.size() * 2);
+    for (std::size_t i = 0; i < reflections.size(); ++i) {
+        out.reflectionXY[2 * i] = reflections[i].x;
+        out.reflectionXY[2 * i + 1] = reflections[i].y;
+    }
+    out.bankXV.resize(bank.size() * 2 * lanes);
+    for (std::size_t i = 0; i < bank.size(); ++i) {
+        std::copy_n(bank[i].x, lanes, out.bankXV.data() + (2 * i) * lanes);
+        std::copy_n(bank[i].v, lanes, out.bankXV.data() + (2 * i + 1) * lanes);
+    }
+    flight.saveSnapshot(out.flight);
+}
+
+void Board::loadSnapshot(const Snapshot& in) {
+    if (in.travel.size() != travel.size() ||
+        in.reflectionXY.size() != reflections.size() * 2 ||
+        in.bankXV.size() != bank.size() * 2 * lanes) {
+        throw std::invalid_argument("Incompatible Board::Snapshot dimensions");
+    }
+    velocity = in.velocity;
+    impulse = in.impulse;
+    support = in.support;
+    cushion = in.cushion;
+    rail = in.rail;
+    low = in.low;
+    next = in.next;
+    std::copy(in.travel.begin(), in.travel.end(), travel.begin());
+    for (std::size_t i = 0; i < reflections.size(); ++i) {
+        reflections[i].x = in.reflectionXY[2 * i];
+        reflections[i].y = in.reflectionXY[2 * i + 1];
+    }
+    for (std::size_t i = 0; i < bank.size(); ++i) {
+        std::copy_n(in.bankXV.data() + (2 * i) * lanes, lanes, bank[i].x);
+        std::copy_n(in.bankXV.data() + (2 * i + 1) * lanes, lanes, bank[i].v);
+    }
+    flight.loadSnapshot(in.flight);
+}
+
 Room::Room(int rate,bool farMics,double roomTime) : reflection(farMics ? .49f : .89f) {
     // Each reflection reaches the *same* stereo pair. Its inter-channel
     // delay is bounded by the actual capsule spacing divided by c.
@@ -501,6 +549,57 @@ void Room::reset() noexcept {
         std::fill(p.line.begin(),p.line.end(),0.f);
         p.state=p.other=0; p.pos=0;
         p.phaseSin=0; p.phaseCos=1;
+    }
+}
+
+void Room::saveSnapshot(Snapshot& out) const {
+    out.pos = pos;
+    out.wallState = wallState;
+    out.longWave = longWave;
+    out.history = history;
+    for (std::size_t i = 0; i < diffusion.size(); ++i) {
+        out.diffPos[i] = diffusion[i].pos;
+        out.diffLine[i] = diffusion[i].line;
+    }
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        auto& dst = out.paths[i];
+        const auto& src = paths[i];
+        dst.pos = src.pos;
+        dst.state = src.state;
+        dst.other = src.other;
+        dst.phaseSin = src.phaseSin;
+        dst.phaseCos = src.phaseCos;
+        dst.line = src.line;
+    }
+}
+
+void Room::loadSnapshot(const Snapshot& in) {
+    if (in.history.size() != history.size()) {
+        throw std::invalid_argument("Incompatible Room::Snapshot history size");
+    }
+    pos = in.pos;
+    wallState = in.wallState;
+    longWave = in.longWave;
+    std::copy(in.history.begin(), in.history.end(), history.begin());
+    for (std::size_t i = 0; i < diffusion.size(); ++i) {
+        if (in.diffLine[i].size() != diffusion[i].line.size()) {
+            throw std::invalid_argument("Incompatible Room::Snapshot diffuser size");
+        }
+        diffusion[i].pos = in.diffPos[i];
+        std::copy(in.diffLine[i].begin(), in.diffLine[i].end(), diffusion[i].line.begin());
+    }
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto& src = in.paths[i];
+        auto& dst = paths[i];
+        if (src.line.size() != dst.line.size()) {
+            throw std::invalid_argument("Incompatible Room::Snapshot path size");
+        }
+        dst.pos = src.pos;
+        dst.state = src.state;
+        dst.other = src.other;
+        dst.phaseSin = src.phaseSin;
+        dst.phaseCos = src.phaseCos;
+        std::copy(src.line.begin(), src.line.end(), dst.line.begin());
     }
 }
 } // namespace grand::detail

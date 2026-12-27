@@ -167,4 +167,35 @@ void Flight::reset() noexcept {
     std::fill(pending.begin(),pending.end(),0.f);
 }
 
+void Flight::saveSnapshot(FlightSnapshot& out) const {
+    out.cursor = cursor;
+    out.write = write;
+    out.next = next;
+    out.elapsed = elapsed;
+    out.previous = previous;
+    out.input = input;
+    out.history = history;
+    out.output = output;
+    out.carry = carry;
+    out.pending = pending;
+}
+
+void Flight::loadSnapshot(const FlightSnapshot& in) {
+    if (in.input.size() != input.size() || in.history.size() != history.size() ||
+        in.output.size() != output.size() || in.carry.size() != carry.size() ||
+        in.pending.size() != pending.size()) {
+        throw std::invalid_argument("Incompatible FlightSnapshot dimensions");
+    }
+    cursor = in.cursor;
+    write = in.write;
+    next = in.next;
+    elapsed = in.elapsed;
+    previous = in.previous;
+    std::copy(in.input.begin(), in.input.end(), input.begin());
+    std::copy(in.history.begin(), in.history.end(), history.begin());
+    std::copy(in.output.begin(), in.output.end(), output.begin());
+    std::copy(in.carry.begin(), in.carry.end(), carry.begin());
+    std::copy(in.pending.begin(), in.pending.end(), pending.begin());
+}
+
 } // namespace grand::detail

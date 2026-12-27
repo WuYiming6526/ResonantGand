@@ -56,6 +56,8 @@ struct Impact {
     double shoulderImpulse{}; // impulse on the two outer patches, N s
 };
 
+struct PianoSnapshot;
+
 // Call from a single host thread. Construction validates Settings and
 // allocates all storage. Dispatch events between renders. With threads=1
 // render has no locks, I/O or dynamic allocations. Offline teams synchronize
@@ -78,6 +80,11 @@ public:
     void control(int cc, int value) noexcept;        // 64, 66, 67, 120, 121, 123
     void render(float* left, float* right, std::size_t frames) noexcept;
     void reset() noexcept;                          // silence including room tails
+
+    std::shared_ptr<PianoSnapshot> saveSnapshot() const;
+    static std::shared_ptr<PianoSnapshot> cloneSnapshot(const PianoSnapshot& snapshot);
+    void loadSnapshot(const PianoSnapshot& snapshot);
+    static std::size_t snapshotByteSize(const PianoSnapshot& snapshot) noexcept;
 
     int sampleRate() const noexcept;
     KeyInfo keyInfo(int midi) const noexcept;        // {} outside the keyboard

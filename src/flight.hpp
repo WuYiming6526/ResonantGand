@@ -1,10 +1,23 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <vector>
 
 namespace grand::detail {
 class Team;
+
+struct FlightSnapshot {
+    int cursor{}, write{}, next{}, elapsed{};
+    std::array<double, 4> previous{};
+    std::vector<double> input, history, output, carry;
+    std::vector<float> pending;
+    std::size_t byteSize() const noexcept {
+        return sizeof(*this)
+            + (input.capacity() + history.capacity() + output.capacity() + carry.capacity()) * sizeof(double)
+            + pending.capacity() * sizeof(float);
+    }
+};
 
 // Propagation during the finite interval before all wavefronts arrive.
 // Every path has at least one hop of physical delay. Share one FFT per
@@ -22,6 +35,8 @@ public:
         cursor=(cursor+n)%hop;
     }
     void reset() noexcept;
+    void saveSnapshot(FlightSnapshot& out) const;
+    void loadSnapshot(const FlightSnapshot& in);
 
 private:
     int count,channels,delay,hop=1,parts{},stride{},cursor{},write{},next{};

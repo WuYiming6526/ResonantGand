@@ -76,6 +76,23 @@ public:
     double energy() const noexcept;
     double airEnergy() const noexcept;
     int modeCount() const noexcept;
+    struct Snapshot {
+        Ports velocity{}, impulse{}, support{}, cushion{}, rail{};
+        Stereo low{};
+        std::size_t next{};
+        std::vector<Stereo> travel;
+        std::vector<float> reflectionXY;
+        std::vector<float> bankXV;
+        FlightSnapshot flight;
+        std::size_t byteSize() const noexcept {
+            return sizeof(*this)
+                + travel.capacity() * sizeof(Stereo)
+                + (reflectionXY.capacity() + bankXV.capacity()) * sizeof(float)
+                + flight.byteSize();
+        }
+    };
+    void saveSnapshot(Snapshot& out) const;
+    void loadSnapshot(const Snapshot& in);
 private:
     Partial result[partitions]{};
 };
@@ -122,5 +139,27 @@ public:
     void reset() noexcept;
     void advanceSilence(int frames) noexcept;
     Stereo step(Stereo direct,Stereo outgoing,float mix) noexcept;
+    struct Snapshot {
+        int pos{};
+        Stereo wallState{}, longWave{};
+        std::vector<Stereo> history;
+        std::array<std::size_t, 8> diffPos{};
+        std::array<std::vector<float>, 8> diffLine;
+        struct PathState {
+            std::size_t pos{};
+            float state{}, other{};
+            double phaseSin{}, phaseCos{1};
+            std::vector<float> line;
+        };
+        std::array<PathState, 16> paths;
+        std::size_t byteSize() const noexcept {
+            std::size_t sz = sizeof(*this) + history.capacity() * sizeof(Stereo);
+            for (const auto& l : diffLine) sz += l.capacity() * sizeof(float);
+            for (const auto& p : paths) sz += p.line.capacity() * sizeof(float);
+            return sz;
+        }
+    };
+    void saveSnapshot(Snapshot& out) const;
+    void loadSnapshot(const Snapshot& in);
 };
 } // namespace grand::detail

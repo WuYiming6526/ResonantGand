@@ -1375,4 +1375,200 @@ Impact Piano::lastStrike(int midi) const noexcept {
 double Piano::bodyEnergy() const noexcept { return impl_->board.energy(); }
 double Piano::airEnergy() const noexcept { return impl_->board.airEnergy(); }
 int Piano::bodyModes() const noexcept { return impl_->board.modeCount(); }
+
+struct PianoSnapshot {
+    static constexpr std::size_t keyCount = last - first + 1;
+    struct WireState {
+        float feltVelocity{}, strain{};
+        float axialX[axialLimit]{}, axialV[axialLimit]{}, axialLoad[axialLimit]{};
+    };
+    struct KeyState {
+        std::uint32_t stroke{}, random{};
+        Impact event{};
+        Lever lever{};
+        Hammer hammer{};
+        int knockDelay{};
+        bool down{}, caught{};
+        float compression{}, follower{}, target{}, feltArea{};
+        float action{}, actionLow{}, rustle{}, keyImpulse{};
+        float reaction{}, rail{}, flex{}, transfer{};
+        std::array<double, contacts> relaxed{};
+        std::array<WireState, 3> wires{};
+        std::vector<float> modeXV;
+        std::size_t byteSize() const noexcept {
+            return sizeof(*this) + modeXV.capacity() * sizeof(float);
+        }
+    };
+
+    int sampleRate{};
+    int partials{};
+    bool compactBridge{};
+    bool extendedBass{};
+    double tuning{};
+    int count{}, quiet{}, cc64{};
+    float sustain{}, soft{};
+    bool sostenuto{}, pristine{};
+    std::array<int, keyCount> runningIdx{};
+    std::array<Force, keyCount> forces{};
+    Board::Snapshot board;
+    Room::Snapshot room;
+    bool hasDistant{};
+    Room::Snapshot distant;
+    std::array<KeyState, keyCount> keys{};
+
+    std::size_t byteSize() const noexcept {
+        std::size_t sz = sizeof(*this) + board.byteSize() + room.byteSize();
+        if (hasDistant) sz += distant.byteSize();
+        for (const auto& k : keys) sz += k.modeXV.capacity() * sizeof(float);
+        return sz;
+    }
+};
+
+std::shared_ptr<PianoSnapshot> Piano::saveSnapshot() const {
+    const auto& p = *impl_;
+    auto out = std::make_shared<PianoSnapshot>();
+    out->sampleRate = p.settings.sampleRate;
+    out->partials = p.settings.partials;
+    out->compactBridge = p.settings.compactBridge;
+    out->extendedBass = p.settings.extendedBass;
+    out->tuning = p.settings.tuning;
+    out->count = p.count;
+    out->quiet = p.quiet;
+    out->cc64 = p.cc64;
+    out->sustain = p.sustain;
+    out->soft = p.soft;
+    out->sostenuto = p.sostenuto;
+    out->pristine = p.pristine;
+    out->runningIdx.fill(-1);
+    for (int i = 0; i < p.count; ++i) {
+        out->runningIdx[i] = static_cast<int>(p.running[i] - p.keys.data());
+    }
+    out->forces = p.forces;
+    p.board.saveSnapshot(out->board);
+    p.room.saveSnapshot(out->room);
+    out->hasDistant = static_cast<bool>(p.distant);
+    if (p.distant) {
+        p.distant->saveSnapshot(out->distant);
+    }
+    for (std::size_t idx = 0; idx < PianoSnapshot::keyCount; ++idx) {
+        const auto& src = p.keys[idx];
+        auto& dst = out->keys[idx];
+        dst.stroke = src.stroke;
+        dst.random = src.random;
+        dst.event = src.event;
+        dst.lever = src.lever;
+        dst.hammer = src.hammer;
+        dst.knockDelay = src.knockDelay;
+        dst.down = src.down;
+        dst.caught = src.caught;
+        dst.compression = src.compression;
+        dst.follower = src.follower;
+        dst.target = src.target;
+        dst.feltArea = src.feltArea;
+        dst.action = src.action;
+        dst.actionLow = src.actionLow;
+        dst.rustle = src.rustle;
+        dst.keyImpulse = src.keyImpulse;
+        dst.reaction = src.reaction;
+        dst.rail = src.rail;
+        dst.flex = src.flex;
+        dst.transfer = src.transfer;
+        std::copy_n(src.relaxed, contacts, dst.relaxed.begin());
+        for (int j = 0; j < 3; ++j) {
+            dst.wires[j].feltVelocity = src.strings[j].feltVelocity;
+            dst.wires[j].strain = src.strings[j].strain;
+            std::copy_n(src.strings[j].axial.x, axialLimit, dst.wires[j].axialX);
+            std::copy_n(src.strings[j].axial.v, axialLimit, dst.wires[j].axialV);
+            std::copy_n(src.strings[j].axial.load, axialLimit, dst.wires[j].axialLoad);
+        }
+        dst.modeXV.resize(src.modes.size() * 2 * lanes);
+        for (std::size_t m = 0; m < src.modes.size(); ++m) {
+            std::copy_n(src.modes[m].x, lanes, dst.modeXV.data() + (2 * m) * lanes);
+            std::copy_n(src.modes[m].v, lanes, dst.modeXV.data() + (2 * m + 1) * lanes);
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<PianoSnapshot> Piano::cloneSnapshot(const PianoSnapshot& snapshot) {
+    return std::make_shared<PianoSnapshot>(snapshot);
+}
+
+void Piano::loadSnapshot(const PianoSnapshot& in) {
+    auto& p = *impl_;
+    if (in.sampleRate != p.settings.sampleRate ||
+        in.partials != p.settings.partials ||
+        in.compactBridge != p.settings.compactBridge ||
+        in.extendedBass != p.settings.extendedBass ||
+        in.tuning != p.settings.tuning ||
+        in.hasDistant != static_cast<bool>(p.distant)) {
+        throw std::invalid_argument("Incompatible PianoSnapshot configuration");
+    }
+    for (std::size_t idx = 0; idx < PianoSnapshot::keyCount; ++idx) {
+        if (in.keys[idx].modeXV.size() != p.keys[idx].modes.size() * 2 * lanes) {
+            throw std::invalid_argument("Incompatible PianoSnapshot key mode dimensions");
+        }
+    }
+    p.board.loadSnapshot(in.board);
+    p.room.loadSnapshot(in.room);
+    if (p.distant) {
+        p.distant->loadSnapshot(in.distant);
+    }
+    p.count = in.count;
+    p.quiet = in.quiet;
+    p.cc64 = in.cc64;
+    p.sustain = in.sustain;
+    p.soft = in.soft;
+    p.sostenuto = in.sostenuto;
+    p.pristine = in.pristine;
+    p.running.fill(nullptr);
+    for (int i = 0; i < p.count; ++i) {
+        const int kidx = in.runningIdx[i];
+        if (kidx < 0 || static_cast<std::size_t>(kidx) >= PianoSnapshot::keyCount) {
+            throw std::invalid_argument("Corrupted running key index in PianoSnapshot");
+        }
+        p.running[i] = &p.keys[kidx];
+    }
+    p.forces = in.forces;
+    for (std::size_t idx = 0; idx < PianoSnapshot::keyCount; ++idx) {
+        const auto& src = in.keys[idx];
+        auto& dst = p.keys[idx];
+        dst.stroke = src.stroke;
+        dst.random = src.random;
+        dst.event = src.event;
+        dst.lever = src.lever;
+        dst.hammer = src.hammer;
+        dst.knockDelay = src.knockDelay;
+        dst.down = src.down;
+        dst.caught = src.caught;
+        dst.compression = src.compression;
+        dst.follower = src.follower;
+        dst.target = src.target;
+        dst.feltArea = src.feltArea;
+        dst.action = src.action;
+        dst.actionLow = src.actionLow;
+        dst.rustle = src.rustle;
+        dst.keyImpulse = src.keyImpulse;
+        dst.reaction = src.reaction;
+        dst.rail = src.rail;
+        dst.flex = src.flex;
+        dst.transfer = src.transfer;
+        std::copy(src.relaxed.begin(), src.relaxed.end(), dst.relaxed);
+        for (int j = 0; j < 3; ++j) {
+            dst.strings[j].feltVelocity = src.wires[j].feltVelocity;
+            dst.strings[j].strain = src.wires[j].strain;
+            std::copy_n(src.wires[j].axialX, axialLimit, dst.strings[j].axial.x);
+            std::copy_n(src.wires[j].axialV, axialLimit, dst.strings[j].axial.v);
+            std::copy_n(src.wires[j].axialLoad, axialLimit, dst.strings[j].axial.load);
+        }
+        for (std::size_t m = 0; m < dst.modes.size(); ++m) {
+            std::copy_n(src.modeXV.data() + (2 * m) * lanes, lanes, dst.modes[m].x);
+            std::copy_n(src.modeXV.data() + (2 * m + 1) * lanes, lanes, dst.modes[m].v);
+        }
+    }
+}
+
+std::size_t Piano::snapshotByteSize(const PianoSnapshot& snapshot) noexcept {
+    return snapshot.byteSize();
+}
 } // namespace grand
